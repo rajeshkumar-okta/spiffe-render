@@ -291,6 +291,16 @@ curl -s $BROKER/svid \
 ```
 ✅ The reply contains `"svid": "eyJ..."` and `"spiffe_id": "spiffe://render.erkumar.us/agent/billing"`.
 
+**`audience` is required on every `/svid` call.** Use the issuer of the Okta server you'll send that SVID to; each SVID only works there:
+
+| SVID is used for | `audience` |
+|---|---|
+| Org server calls (sign-in code → `id_token`, `id_token` → ID-JAG) | `https://oktaforai.oktapreview.com` |
+| `render-mcp-resource` (ID-JAG → access token) | `https://oktaforai.oktapreview.com/oauth2/aus17dostidprAfbd1d8` |
+| Any other Okta authorization server | `https://oktaforai.oktapreview.com/oauth2/<its ID>` |
+
+Any `https://` URL is accepted. To limit it, set `ALLOWED_AUDIENCES` on `svid-broker-render` (comma-separated list).
+
 ❗ Common replies:
 
 | Reply | Meaning |
@@ -301,7 +311,9 @@ curl -s $BROKER/svid \
 | `admin only` / `registration requires the admin group` | `groups` missing from the token, or you're not in `spiffe-render-admins` |
 | `group is required` | Add `"group":"spiffe-render-agent-…"` to the register command |
 | `… is not registered` | Do 6.2 for that agent name |
-| `audience must be one of …` | Use exactly the org URL or the `CUSTOM_AS_ID` URL that the reply lists |
+| `audience is required …` | Add `"audience"` to the request: the issuer of the Okta server the SVID will be sent to (table below) |
+| `audience must be an https URL` | Send a full `https://…` URL, not `api://…` or a bare name |
+| `audience must be one of …` | Only if `ALLOWED_AUDIENCES` is set on the broker: use a listed value, or add yours to that setting |
 
 ### Step 6.4: Run the whole Okta chain in Postman
 1. **Import** `postman/Render-SPIFFE-Auth.postman_collection.json`.
@@ -435,7 +447,8 @@ It checks every token's **signature**, **issuer** (`https://oktaforai.oktaprevie
 | Log: `spire-server did not become healthy` | Read the lines above it. Usually the `spire-data` disk isn't mounted at `/var/lib/spire` |
 | `/jwks.json` error mentioning `spire-server` | SPIRE stopped; **Manual Deploy → Restart service**, then read the logs |
 | Health check failing / keeps restarting | The apps listen on Render's `$PORT` automatically; don't set `BROKER_PORT` or `RESOURCE_PORT` in Render |
-| `audience not allowed` / `audience must be one of …` | `CUSTOM_AS_ID` on `svid-broker-render` is wrong |
+| `audience must be one of …` | `ALLOWED_AUDIENCES` is set on `svid-broker-render` and your audience isn't in it |
+| Okta `invalid_client` right after a fresh SVID | The SVID's `audience` doesn't match the Okta server you sent it to (see 6.3) |
 | Okta `invalid_client` | Check 5.1 (trust domain + bundle URL) and 5.2 (exact SPIFFE ID, credential **Activated**, right Client ID) |
 | Broker returns **409** issuer mismatch | Leave `issuer` out of the `/svid` request (SVIDs have no `iss`) |
 

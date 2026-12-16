@@ -4,6 +4,8 @@
 Runs on the SPIRE *server* host (it needs the server admin socket).
 
   POST /svid      {"agent": "billing", "audience": "https://...", "issuer": "<optional, checked>"} -> {"svid": "<jwt>", ...}
+                  audience is REQUIRED (an https URL: the Okta AS the SVID is sent to). Optional env
+                  ALLOWED_AUDIENCES (comma-separated) restricts it; unset = any https URL.
                   Authorization: Bearer <static API key> (env SVID_API_KEY; comma-separate several keys to rotate).
                   Any key holder may get SVIDs for any registered agent. Unset key -> /svid is disabled (503).
   POST /register  {"agent": "billing", "group": "spiffe-agent-billing"}  (Okta access token, admin group only)
@@ -22,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 def _clean_env():
     for k in ("BROKER_PORT", "SPIRE_SERVER_BIN", "SPIRE_SERVER_SOCKET", "TRUST_DOMAIN", "PARENT_ID", "SVID_TTL",
               "OKTA_DOMAIN", "OKTA_BASE", "BROKER_AS_ID", "INTROSPECT_CLIENT_ID", "INTROSPECT_CLIENT_SECRET",
-              "ADMIN_GROUP", "REQUIRED_SCOPE", "CUSTOM_AS_ID", "AUDIT_LOG", "SVID_API_KEY"):
+              "ADMIN_GROUP", "REQUIRED_SCOPE", "CUSTOM_AS_ID", "AUDIT_LOG", "SVID_API_KEY", "ALLOWED_AUDIENCES"):
         if k in os.environ:
             os.environ[k] = re.sub(r"[ \t]+#.*$", "", os.environ[k]).strip()
 _clean_env()
@@ -41,7 +43,10 @@ INTROSPECT_ID   = os.environ["INTROSPECT_CLIENT_ID"]         # confidential clie
 INTROSPECT_SEC  = os.environ["INTROSPECT_CLIENT_SECRET"]
 ADMIN_GROUP     = os.environ.get("ADMIN_GROUP", "spiffe-admins")
 REQUIRED_SCOPE  = os.environ.get("REQUIRED_SCOPE", "svid:request")
-ALLOWED_AUDS    = {f"https://{OKTA_DOMAIN}", f"https://{OKTA_DOMAIN}/oauth2/{os.environ.get('CUSTOM_AS_ID', '')}"}
+# audience is supplied by the caller on every POST /svid. Optional ALLOWED_AUDIENCES (comma-separated) restricts it;
+# unset = any https URL is accepted (the SVID is only valid for the audience it was minted for).
+ALLOWED_AUDS    = {a.strip().rstrip("/") for a in os.environ.get("ALLOWED_AUDIENCES", "").split(",") if a.strip()}
+AUD_RE          = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%!$&'()*+,;=:@/-]*)?$")
 AUDIT_LOG       = os.environ.get("AUDIT_LOG", "/var/lib/spire/logs/audit.log")
 SVID_API_KEYS   = [k.strip() for k in os.environ.get("SVID_API_KEY", "").split(",") if k.strip()]  # static keys for POST /svid
 # ============================================================================================
@@ -172,10 +177,15 @@ class Handler(BaseHTTPRequestHandler):
     def _mint(self, c, b):
         agent = b.get("agent", "")
         sid = b.get("spiffe_id") or AGENT_PREFIX + agent
-        aud = b.get("audience", "")
+        aud = (b.get("audience") or "").strip()
         if not sid.startswith(AGENT_PREFIX):
             return self._send(403, {"error": f"broker only serves IDs under {AGENT_PREFIX}"})
-        if aud not in ALLOWED_AUDS:
+        if not aud:
+            return self._send(400, {"error": "audience is required: the Okta token endpoint's issuer the SVID will be sent to, "
+                                    "e.g. https://<okta-domain> (org AS) or https://<okta-domain>/oauth2/<authServerId>"})
+        if len(aud) > 512 or not AUD_RE.match(aud):
+            return self._send(400, {"error": f"audience must be an https URL (got {aud[:100]!r})"})
+        if ALLOWED_AUDS and aud.rstrip("/") not in ALLOWED_AUDS:
             return self._send(400, {"error": f"audience must be one of {sorted(ALLOWED_AUDS)}"})
         if not entry_exists(sid):
             return self._send(404, {"error": f"{sid} is not registered; ask an admin to POST /register"})

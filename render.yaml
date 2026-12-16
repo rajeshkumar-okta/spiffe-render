@@ -25,6 +25,8 @@ services:
         sync: false
       - key: INTROSPECT_CLIENT_SECRET
         sync: false               # secret: never committed
+      # optional: ALLOWED_AUDIENCES=https://oktaforai.oktapreview.com,https://oktaforai.oktapreview.com/oauth2/<id>
+      #           (unset = /svid accepts any https audience the caller supplies)
       - key: SVID_API_KEY         # static key callers send as "Authorization: Bearer <key>" on POST /svid
         sync: false               # secret: never committed
 

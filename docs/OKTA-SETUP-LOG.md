@@ -424,3 +424,27 @@ When finished with the API token, revoke it: Security → API → **Tokens** →
 | 9 | `/health` | 200 | ✅ |
 
 The SVID is minted the same way as before (same SPIRE call), so Okta accepts it unchanged. A full Okta chain re-run needs a new browser sign-in (Postman 01a → 03 with `brokerApiKey` set).
+
+---
+
+## 9. Change 2 (2026-12-16): `audience` supplied by the caller on `/svid`
+
+**Trigger (troubleshooting):** a client app (`SPIFFE_SVID_URL` caller) failed with
+`SPIFFE_SVID_URL returned HTTP 400: {"error": "audience must be one of ['https://oktaforai.oktapreview.com', 'https://oktaforai.oktapreview.com/oauth2/aus17dostidprAfbd1d8']"}`.
+**Cause:** the broker built a fixed allow-list from settings (`https://<OKTA_DOMAIN>` and `https://<OKTA_DOMAIN>/oauth2/<CUSTOM_AS_ID>`); the app asked for a different audience.
+**Requested:** don't hard-code the audience; make it a required input of the endpoint.
+
+| | Before | After |
+|---|---|---|
+| `audience` | had to be one of 2 values derived from `OKTA_DOMAIN` + `CUSTOM_AS_ID` | **required**, supplied by the caller; any `https://` URL (max 512 chars) |
+| Missing `audience` | `400 audience must be one of …` | `400 audience is required: …` |
+| Not an https URL (e.g. `api://…`) | `400` | `400 audience must be an https URL` |
+| Optional restriction | n/a | env `ALLOWED_AUDIENCES` (comma-separated; trailing `/` ignored). Not set on Render now |
+| `CUSTOM_AS_ID` on the broker | used for the allow-list | no longer used by the broker (still used by the billing service) |
+
+**Why this is safe:** an SVID is only accepted by the Okta server whose issuer equals its `aud`, and Okta still checks the agent's SPIFFE ID, trust domain and connections. Only API-key holders can call `/svid`.
+
+**Files:** `broker/svid_broker.py`, `README.md` (6.3 audience table, error tables), `render.yaml` (comment for `ALLOWED_AUDIENCES`).
+
+### 9.1 Verification
+_(filled in after deploy)_
