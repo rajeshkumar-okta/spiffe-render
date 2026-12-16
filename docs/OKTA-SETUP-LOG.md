@@ -1,4 +1,4 @@
-# Okta Setup Log: Render SPIFFE Demo (`oktaforai.oktapreview.com`)
+# Setup Log: Render SPIFFE Demo (Okta `oktaforai.oktapreview.com` + Render)
 
 This is the record of every Okta component created for the Render deployment: what it is, the exact API call, the IDs it produced, where to see it in the Admin Console, and any problems hit along the way.
 
@@ -34,8 +34,8 @@ This is the record of every Okta component created for the Render deployment: wh
 | 4c | ↳ Rule | `Allow agent` | `0pr17dowkm5faGUV61d8` | ✅ |
 | 5 | App (API Services) | `render-svid-broker-introspect` | `0oa17dov1qjlTbRTs1d8` (= Client ID) | ✅ created |
 | 6 | App (OIDC Web) | `render-svid-broker-login` | `0oa17dov3zd9vCFaE1d8` (= Client ID) | ✅ created |
-| 7 | SPIFFE trust domain | `render.erkumar.us` | — | ⏳ after Render is live |
-| 8 | AI agent + SPIFFE credential | `render-billing` | — | ⏳ after Render is live |
+| 7 | SPIFFE trust domain | `render.erkumar.us` | — | ⏳ next (Render is live) |
+| 8 | AI agent + SPIFFE credential | `render-billing` | — | ⏳ next |
 
 **Memberships and assignments**
 
@@ -271,11 +271,79 @@ Console: Directory → AI Agents → **Register agent**. Will be logged here whe
 | 2 | Same file | Permission was `644` (other Mac users could read the token) | `chmod 600` hadn't applied | Set to `600` |
 | 3 | Verifying groups | `GET /api/v1/groups/{id}/users` returned `[]` right after the adds, even after waiting 3 s | The group → members list is eventually consistent; the adds (HTTP `204`) had worked | Checked from the user side instead: `GET /api/v1/users/{id}/groups` showed the memberships correctly. If the console shows an empty group for a minute, refresh later |
 
-Add new rows here for any issue during round 2 or deployment.
+| 4 | Render, first broker deploy (`dep-dchg943l550s73f8ttk0`) | `update_failed`; log: `/app/start.sh: 4: TRUST_DOMAIN: TRUST_DOMAIN must be set`, `Exited with status 2` | Creating a service starts its first deploy immediately; the env group `spiffe-render` (which holds `TRUST_DOMAIN`) was created and linked a few seconds **after**, so that deploy ran without it. The image itself built fine | Triggered a new deploy (`dep-dchg9he1egvs73a1lll0`) after linking the group → **live**, log `spire-server healthy (trust domain render.erkumar.us)` |
+| 5 | Render, first billing deploy (`dep-dchg9a6tlv9c73e1tfj0`) | Went **live**, but log showed `audience=api://mcp-resource` (the code default) | Same timing: the deploy started before the env group (with `RESOURCE_AUDIENCE=api://render-mcp-resource`) was linked. Tokens would have been rejected with `401 wrong audience` | Triggered a new deploy (`dep-dchg9o8u01pc739lsv9g`) → live with `audience=api://render-mcp-resource` |
+
+**Lesson:** when creating services by API, create/link the env group first (or redeploy once after linking). A Blueprint created in the dashboard avoids this because it creates everything together.
+
+Add new rows here for any issue during Okta round 2 or later.
 
 ---
 
-## 6. How to undo (only these new objects)
+## 6. Render deployment (2026-12-16)
+
+**Rules followed:** only new resources were created in the Render workspace **My Workspace** (`tea-d21pl9u3jp1c7385nn90`). None of the ~20 existing services or env groups were changed.
+
+### 6.1 Source code
+| | |
+|---|---|
+| GitHub repo (new, **public**) | https://github.com/rajeshkumar-okta/spiffe-render, branch `main` |
+| Created with | `gh repo create rajeshkumar-okta/spiffe-render --public --source . --push` |
+| Not committed | `.env`, `env.txt` (old NAS secrets), `docs/okta-api-calls.log` (raw Okta responses) via `.gitignore` |
+| Checked before push | Secret scan of all committed files (API keys, tokens, client secrets, private keys): clean |
+
+Because the repo is public, it must never contain secrets. All secrets are only in Render's environment settings.
+
+### 6.2 What was created (Render REST API, `https://api.render.com/v1`, key from the logged-in Render CLI)
+
+| Resource | Name | ID | Details |
+|---|---|---|---|
+| Web service | `svid-broker-render` | `srv-dchg93rl550s73f8ts40` | Docker, `./broker/Dockerfile`, context `.`, Starter, Oregon, 1 instance, health `/health`, auto-deploy on push |
+| ↳ Disk | `spire-data` | `dsk-dchg93rl550s73f8tsi0` | 1 GB at `/var/lib/spire` (SPIRE keys, datastore, audit log) |
+| Web service | `mcp-resource-render` | `srv-dchg99mtlv9c73e1tecg` | Docker, `./resource/Dockerfile`, context `./resource`, Starter, Oregon, 1 instance, health `/health`, auto-deploy on push |
+| ↳ Disk | `mcp-data` | `dsk-dchg99utlv9c73e1tev0` | 1 GB at `/data` (billing.sqlite3, audit log) |
+| Env group | `spiffe-render` | `evg-dchg9a2fngtc7381oc2g` | Linked to both services |
+
+**Addresses:** `https://svid-broker-render.onrender.com` and `https://mcp-resource-render.onrender.com` (the default names were free, so no suffix).
+
+**Settings**
+
+| Where | Key | Value |
+|---|---|---|
+| Env group `spiffe-render` | `TRUST_DOMAIN` | `render.erkumar.us` |
+| | `OKTA_DOMAIN` | `oktaforai.oktapreview.com` |
+| | `ADMIN_GROUP` | `spiffe-render-admins` |
+| | `REQUIRED_SCOPE` | `svid:request` |
+| | `SVID_TTL` | `300s` |
+| | `RESOURCE_AUDIENCE` | `api://render-mcp-resource` |
+| `svid-broker-render` | `CUSTOM_AS_ID` | `aus17dostidprAfbd1d8` |
+| | `BROKER_AS_ID` | `aus17dos427YxnQ5L1d8` |
+| | `INTROSPECT_CLIENT_ID` | `0oa17dov1qjlTbRTs1d8` |
+| | `INTROSPECT_CLIENT_SECRET` | *(secret, set from `~/.okta/render-secrets.env`, not shown)* |
+| `mcp-resource-render` | `CUSTOM_AS_ID` | `aus17dostidprAfbd1d8` |
+| | `RESOURCE_DB` / `RESOURCE_AUDIT_LOG` | `/data/billing.sqlite3` / `/data/audit.log` |
+
+**Deploys:** broker `dep-dchg943l550s73f8ttk0` (failed, see 5 #4) → `dep-dchg9he1egvs73a1lll0` **live**; billing `dep-dchg9a6tlv9c73e1tfj0` (wrong audience, see 5 #5) → `dep-dchg9o8u01pc739lsv9g` **live**.
+
+### 6.3 Verification
+
+| Check | Result |
+|---|---|
+| Broker log | `spire-server healthy (trust domain render.erkumar.us)`, `SVID broker on :10000` ✅ |
+| `GET https://svid-broker-render.onrender.com/health` | `{"ok": true}` ✅ |
+| `GET https://svid-broker-render.onrender.com/jwks.json` | 1 key, `use: jwt-svid` ✅ (this is the Okta bundle URL) |
+| `POST /svid` without a token | `401` ✅ (refuses anonymous callers) |
+| Billing log | `issuer=https://oktaforai.oktapreview.com/oauth2/aus17dostidprAfbd1d8  audience=api://render-mcp-resource` ✅ |
+| `GET https://mcp-resource-render.onrender.com/health` | `{"ok": true}` ✅ |
+| `GET /invoices` without a token | `401` ✅ |
+| `GET /.well-known/oauth-protected-resource` | lists the `render-mcp-resource` issuer and `mcp:read/write/delete` ✅ |
+
+### 6.4 Undo (Render, only these)
+Dashboard → each service → **Settings → Delete service** (this also deletes its disk), then **Environment Groups → spiffe-render → Delete**; delete the GitHub repo `rajeshkumar-okta/spiffe-render` if no longer needed.
+
+---
+
+## 7. How to undo (Okta, only these new objects)
 
 If this setup needs removing, delete **only** these IDs (in this order). Nothing else in the tenant is affected.
 

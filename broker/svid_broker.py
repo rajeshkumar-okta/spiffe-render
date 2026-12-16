@@ -207,5 +207,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"SVID broker on :{LISTEN_PORT}  (put TLS in front of it)")
+    print(f"SVID broker on :{LISTEN_PORT}  (Render terminates TLS)")
     ThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), Handler).serve_forever()
