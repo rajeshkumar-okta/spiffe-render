@@ -409,5 +409,18 @@ When finished with the API token, revoke it: Security → API → **Tokens** →
 
 **Security trade-off:** whoever holds the key can mint SVIDs for every registered agent. Okta still requires the user to sign in to the agent, and the agent's connection and scopes still limit the access token. Revocation = key rotation.
 
-### 8.1 Verification
-_(filled in after deploy)_
+### 8.1 Verification (deploy `dep-dchgqsm7bikc73drtmag`, commit `768580c`, live)
+
+| # | Test | Expected | Result |
+|---|---|---|---|
+| 1 | `POST /svid` with the correct key | 200 + SVID | ✅ `200`, SVID for `spiffe://render.erkumar.us/agent/billing`, TTL 300 s |
+| 2 | Wrong key | 401 | ✅ `401 missing or invalid API key` |
+| 3 | No `Authorization` header | 401 | ✅ `401` |
+| 4 | Okta access token on `/svid` (old method) | 401 | ✅ `401` (tokens no longer accepted on `/svid`) |
+| 5 | API key on `/entries` | 401 (admin endpoints still need Okta) | ✅ `401 token inactive or missing scope svid:request` |
+| 6 | Okta admin token on `/entries` | 200 | ✅ `200`, entry `billing` listed |
+| 7 | Key + wrong audience | 400 | ✅ `400 audience must be one of …` |
+| 8 | Key + unregistered agent | 404 | ✅ `404 … is not registered` |
+| 9 | `/health` | 200 | ✅ |
+
+The SVID is minted the same way as before (same SPIRE call), so Okta accepts it unchanged. A full Okta chain re-run needs a new browser sign-in (Postman 01a → 03 with `brokerApiKey` set).
