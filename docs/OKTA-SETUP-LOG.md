@@ -384,3 +384,30 @@ DELETE /api/v1/groups/00g17dosijyqx64z21d8
 DELETE /api/v1/groups/00g17doufodoQugZJ1d8
 ```
 When finished with the API token, revoke it: Security → API → **Tokens** → revoke, and delete `~/.okta/oktaforai.env`.
+
+---
+
+## 8. Change 1 (2026-12-16): `POST /svid` uses a static API key
+
+**Requested:** authenticate `/svid` with a static API key in `Authorization: Bearer <key>` instead of an Okta access token.
+**Rollback point before this change:** git tag `rollback-2026-12-16-e2e-working` + snapshot `~/.okta/rollback/2026-12-16-rollback1/` (see its `ROLLBACK.md`).
+
+| Area | Before | After |
+|---|---|---|
+| `POST /svid` auth | Okta access token from `render-svid-broker`, introspected; caller must be in the agent's Okta group (or admin) | `Authorization: Bearer <SVID_API_KEY>`, compared in constant time; no Okta call |
+| Per-agent group check on `/svid` | Enforced | **Not enforced** (a key has no user identity). The group stays stored on the SPIRE entry as a label |
+| `/register`, `/entries` | Okta admin token (`spiffe-render-admins`) | unchanged |
+| Key not configured | n/a | `/svid` returns `503` (fails closed) |
+| Several keys | n/a | `SVID_API_KEY` may hold `key1,key2` for rotation |
+| Audit log | `caller` = Okta `sub` | `caller` = `api-key:<first 8 hex of SHA-256 of the key>` (never the key itself) |
+
+**Files changed:** `broker/svid_broker.py` (new `_api_key()`; `/svid` uses it), `render.yaml` (`SVID_API_KEY`, `sync: false`), `postman/Render-SPIFFE-Auth.postman_collection.json` (`brokerToken` → secret variable `brokerApiKey`, used by request 01 and the SVID pre-request scripts), `README.md` (Parts 1, 4.2, 6, 9.1, diagrams).
+
+**Okta:** no changes (the `render-svid-broker` auth server, login app and introspection app are still used for `/register` and `/entries`).
+
+**Render:** new env var `SVID_API_KEY` on `svid-broker-render` only (`PUT /v1/services/srv-dchg93rl550s73f8ts40/env-vars/SVID_API_KEY`). The value was generated as `sk_svid_` + 64 hex chars (`openssl rand -hex 32`) and is stored only in Render and `~/.okta/render-secrets.env`.
+
+**Security trade-off:** whoever holds the key can mint SVIDs for every registered agent. Okta still requires the user to sign in to the agent, and the agent's connection and scopes still limit the access token. Revocation = key rotation.
+
+### 8.1 Verification
+_(filled in after deploy)_

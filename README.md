@@ -24,7 +24,7 @@ Time needed: about **1 hour** the first time.
 ### 1.1 What each piece does (security-desk picture)
 
 - **SPIRE server**: the security desk. It prints short-lived **ID badges** (called **SVIDs**) for programs. Each badge lasts 5 minutes.
-- **SVID broker**: the receptionist. A developer shows their **Okta login**; the receptionist checks it with Okta and hands over a fresh badge for *that developer's* program only.
+- **SVID broker**: the receptionist. A program shows the **broker API key**; the receptionist hands over a fresh badge for a registered agent. Admins use their **Okta login** to register agents.
 - **Okta** (`oktaforai.oktapreview.com`): the HR system. It knows who is a developer or an admin, and it accepts the badges as proof when a program asks for an access token.
 - **Billing resource**: a small invoice service the final access token is used against.
 - **Render**: the hosting company. It runs the containers and gives each one a public HTTPS address. No DNS, tunnel or router setup is needed.
@@ -42,6 +42,7 @@ On Render, the **SPIRE server and the broker run together in one container** (se
 | **Trust domain** | The "company name" printed on every badge: **`render.erkumar.us`**. It's only a name inside the badge; **no DNS record is needed**. |
 | **SPIFFE ID** | The full name on a badge, e.g. `spiffe://render.erkumar.us/agent/billing`. |
 | **SVID** | The badge itself, a short signed code (a JWT). |
+| **Broker API key** | A long secret string (`SVID_API_KEY`) that lets a program ask the broker for badges (`POST /svid`). Anyone with it can get badges for every registered agent, so treat it like a password. |
 | **JWKS / bundle URL** | The public "badge checker" keys. Okta downloads them from `https://svid-broker-render.onrender.com/jwks.json`. |
 
 ### 1.3 Your values (fill in the blanks as you go)
@@ -54,6 +55,7 @@ On Render, the **SPIRE server and the broker run together in one container** (se
 | `INTROSPECT_CLIENT_ID` | `0oa17dov1qjlTbRTs1d8` | Step 2.3 (created) |
 | `INTROSPECT_CLIENT_SECRET` | stored in `~/.okta/render-secrets.env` on your Mac; **never paste it into this document or git** | Step 2.3 (created) |
 | `CUSTOM_AS_ID` | `aus17dostidprAfbd1d8` | Step 2.4 (created) |
+| Broker API key (`SVID_API_KEY`) | stored in `~/.okta/render-secrets.env`; **never paste it into this document or git** | Step 4.2 |
 | Login app Client ID / secret | `0oa17dov3zd9vCFaE1d8` / in `~/.okta/render-secrets.env` | Step 2.5 (created; secret goes only into Postman) |
 | Broker address | `https://svid-broker-render.onrender.com` | Step 4.3 (write the real one) |
 | Billing address | `https://mcp-resource-render.onrender.com` | Step 4.3 (write the real one) |
@@ -180,6 +182,7 @@ Render asks for the values that aren't in the file:
 | `svid-broker-render` | `BROKER_AS_ID` | Step 2.2 |
 | `svid-broker-render` | `INTROSPECT_CLIENT_ID` | Step 2.3 |
 | `svid-broker-render` | `INTROSPECT_CLIENT_SECRET` | Step 2.3 |
+| `svid-broker-render` | `SVID_API_KEY` | A new random secret, e.g. `sk_svid_` + output of `openssl rand -hex 32`. Callers of `/svid` send it as `Authorization: Bearer <key>` |
 | `mcp-resource-render` | `CUSTOM_AS_ID` | Step 2.4 (same value) |
 
 Click **Apply**.
@@ -233,11 +236,12 @@ Okta ties **one exact SPIFFE ID** to each agent credential (no wildcards), so it
 
 **What happens here, in plain words:**
 1. You prove to the broker that you're an admin, using an Okta login token.
-2. You tell the broker "agent `billing` may be used by anyone in Okta group `spiffe-render-agent-billing`".
-3. You ask the broker for a badge to check it works.
+2. You register agent `billing` on the broker (the group `spiffe-render-agent-billing` is stored with it as a label).
+3. You ask the broker for a badge with the **broker API key** to check it works.
 4. You run the full Okta chain in Postman.
 
 ### Step 6.1: Get your admin (broker) token in Postman
+The admin token is needed only for **registering** agents (6.2). Asking for badges (6.3, Postman) uses the broker API key instead.
 1. Postman → **New → HTTP** → **Authorization** tab → Type **OAuth 2.0** → **Configure New Token**:
 
 | Field | Enter |
@@ -263,6 +267,7 @@ You must see `"iss":"https://oktaforai.oktapreview.com/oauth2/<BROKER_AS_ID>"`, 
 ```
 export ADMIN_TOKEN='eyJ...paste...'
 export BROKER=https://svid-broker-render.onrender.com
+export SVID_API_KEY='sk_svid_...'     # from ~/.okta/render-secrets.env
 ```
 ❗ `export` works only in that terminal window.
 
@@ -281,7 +286,7 @@ curl -s $BROKER/entries -H "Authorization: Bearer $ADMIN_TOKEN"
 ### Step 6.3: Ask the broker for a badge (SVID)
 ```
 curl -s $BROKER/svid \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $SVID_API_KEY" -H "Content-Type: application/json" \
   -d '{"agent":"billing","audience":"https://oktaforai.oktapreview.com"}'
 ```
 ✅ The reply contains `"svid": "eyJ..."` and `"spiffe_id": "spiffe://render.erkumar.us/agent/billing"`.
@@ -290,9 +295,10 @@ curl -s $BROKER/svid \
 
 | Reply | Meaning |
 |---|---|
-| `token inactive or missing scope` | Token expired or not from `render-svid-broker`; redo 6.1 |
+| `missing or invalid API key` (on `/svid`) | Wrong or missing `SVID_API_KEY` in the `Authorization: Bearer` header |
+| `SVID_API_KEY is not configured on the broker` (503) | Add `SVID_API_KEY` to `svid-broker-render` (Step 4.2) and redeploy |
+| `token inactive or missing scope` (on `/register`, `/entries`) | Token expired or not from `render-svid-broker`; redo 6.1 |
 | `admin only` / `registration requires the admin group` | `groups` missing from the token, or you're not in `spiffe-render-admins` |
-| `you are not in group '…' allowed for …` | Add the person to that Okta group, then get a **new** broker token |
 | `group is required` | Add `"group":"spiffe-render-agent-…"` to the register command |
 | `… is not registered` | Do 6.2 for that agent name |
 | `audience must be one of …` | Use exactly the org URL or the `CUSTOM_AS_ID` URL that the reply lists |
@@ -305,7 +311,7 @@ curl -s $BROKER/svid \
 |---|---|
 | `orgUrl` | `https://oktaforai.oktapreview.com` (already set) |
 | `brokerUrl` / `resourceUrl` | your Render addresses (already set to the default names) |
-| `brokerToken` | the token from 6.1 |
+| `brokerApiKey` | the broker API key (`SVID_API_KEY`). Type it in **Current value** only, so it's never saved in an export |
 | `brokerAgent` | `billing` |
 | `agenticAppId` | AI agent Client ID (`wlp…`, Step 5.2) |
 | `authorizationServerId` | `CUSTOM_AS_ID` (Step 2.4) |
@@ -316,14 +322,14 @@ curl -s $BROKER/svid \
 
 Postman gets a **new** SVID before 01b, 02 and 03 automatically, because Okta refuses a reused one.
 
-> ⏱️ Three things expire: the broker token (1 hour, redo 6.1), the sign-in code (60 s, redo 01a), and the `id_token` / ID-JAG (redo 01a → 02).
+> ⏱️ Two things expire: the sign-in code (60 s, redo 01a) and the `id_token` / ID-JAG (redo 01a → 02). The broker API key doesn't expire; rotate it when needed (9.1).
 
 ❗ Okta errors:
 
 | Error at | Fix |
 |---|---|
 | 02/03 `invalid_client` | Check 5.1 (trust domain `render.erkumar.us` + bundle URL) and 5.2 (SPIFFE ID exactly the `spiffe_id` from request 01, **Activated**, Client ID = `agenticAppId`) |
-| Pre-request script: `broker: token inactive or missing scope svid:request` | `brokerToken` expired; redo 6.1 and **Save** |
+| Pre-request script: `broker: missing or invalid API key` | `brokerApiKey` is empty or wrong; set it and **Save** |
 | 01b `invalid_grant` | Code expired (60 s) or already used; redo 01a |
 | Sign-in page: `redirect_uri` error | Add `https://oauth.pstmn.io/v1/callback` to the AI agent (5.2 point 4) |
 | Sign-in page: user not assigned | Assign the test user to the AI agent |
@@ -332,10 +338,12 @@ Postman gets a **new** SVID before 01b, 02 and 03 automatically, because Okta re
 | 03 `invalid_grant` | `authorizationServerId` wrong, or the ID-JAG expired (run 02 again) |
 
 ### Step 6.5: Hand over to a developer
-- **Existing agent:** add the developer to its Okta group (e.g. `spiffe-render-agent-billing`). Nothing to do on the broker.
-- **New agent `<name>`:** new group `spiffe-render-agent-<name>` (2.1, also assign it to `render-svid-broker-login`), register it (6.2), and a new Okta AI agent with SPIFFE ID `spiffe://render.erkumar.us/agent/<name>` (5.2).
+- **Existing agent:** give the developer the broker API key (securely, e.g. a password manager share) and assign them to the Okta AI agent so they can sign in (5.2 point 4). Nothing to do on the broker.
+- **New agent `<name>`:** register it on the broker (6.2, any `spiffe-render-agent-<name>` group label) and create a new Okta AI agent with SPIFFE ID `spiffe://render.erkumar.us/agent/<name>` (5.2).
 
-Send them the broker address, agent name, SPIFFE ID, the agent Client ID, `CUSTOM_AS_ID`, and the Postman collection. **Never send** the introspection secret or Render account access.
+Send them the broker address, agent name, SPIFFE ID, the agent Client ID, `CUSTOM_AS_ID`, the Postman collection, and (securely) the broker API key. **Never send** the introspection secret or Render account access.
+
+> 🔐 **What the API key means for access:** anyone holding the key can get badges for **every** registered agent; the Okta group stored with the agent is no longer checked on `/svid`. Okta still decides what the agent can do: the user must sign in to the agent, and the agent's connections and scopes limit the access token. To cut someone off, rotate the key (9.1).
 
 ---
 
@@ -408,7 +416,9 @@ It checks every token's **signature**, **issuer** (`https://oktaforai.oktaprevie
 | See who read/wrote invoices | `mcp-resource-render` → **Shell** → `tail -n 30 /data/audit.log` |
 | List SPIRE entries | `svid-broker-render` → **Shell** → `sh /app/spire.sh entry show` |
 | Remove an agent | Shell → `sh /app/spire.sh entry show -spiffeID spiffe://render.erkumar.us/agent/billing`, copy **Entry ID**, then `sh /app/spire.sh entry delete -entryID <id>` |
-| Remove a person's access | Remove them from the agent's Okta group (takes effect with their next broker token, within 1 hour) |
+| Rotate the broker API key | Set `SVID_API_KEY` to `newkey,oldkey` (both work), update callers, then set it to `newkey` only. Each change: service → **Environment** → Save → redeploy |
+| Remove someone's ability to get badges | Rotate the broker API key (they no longer have the new one) |
+| Remove an admin | Remove them from `spiffe-render-admins` (takes effect with their next admin token, within 1 hour) |
 | Block a person completely | Deactivate them in Okta (immediate) |
 | Change a setting | **Environment Groups → spiffe-render** (shared) or service → **Environment**; services redeploy |
 | Update the code | `git push`; Render redeploys automatically (short pause because of the disk) |
@@ -497,7 +507,7 @@ flowchart LR
     BRK -- "admin socket (same container)" --> SS
     SS --- KEYS
     RS --- DB
-    BRK -- "introspect broker token" --> BAS
+    BRK -- "introspect admin token (/register, /entries)" --> BAS
     RS -- "fetch signing keys" --> CAS
     SP -- "bundle URL: /jwks.json" --> BRK
     PM -- "sign in, token exchange, jwt-bearer" --> OKTA
@@ -525,15 +535,15 @@ sequenceDiagram
     participant C as Okta render-mcp-resource AS
     participant R as Billing resource<br/>mcp-resource-render.onrender.com
 
-    Note over U,BA: A. Get a broker token (Step 6.1)
+    Note over U,BA: A. Admin only: get an admin token to register the agent (Steps 6.1-6.2)
     U->>BA: Sign in (Authorization Code + PKCE), scope svid:request
     BA-->>U: Broker access token (groups: spiffe-render-agent-billing)
 
     Note over U,O: B. User signs in to the agent (01a, 01b)
     U->>O: /authorize?client_id=wlp... (browser)
     O-->>U: Authorization code
-    P->>B: POST /svid {agent: billing, audience: org}
-    B->>BA: Introspect broker token (active? in group?)
+    P->>B: POST /svid {agent: billing, audience: org}<br/>Bearer = broker API key
+    B->>B: Check API key (constant-time)
     B->>S: jwt mint spiffe://render.erkumar.us/agent/billing
     S-->>B: SVID #1 (5 min)
     B-->>P: SVID #1
@@ -568,5 +578,5 @@ sequenceDiagram
 Key rules:
 - **A new SVID for every Okta call** (#1, #2, #3). Okta refuses a badge it has already seen.
 - **Each SVID has exactly one audience:** the Okta server it's sent to.
-- **Two kinds of Okta tokens:** the *broker token* (lets a person ask for badges) and the *access token* (lets the agent use billing data). They come from different auth servers and are never interchangeable.
+- **Three different credentials:** the *broker API key* (lets a program ask for badges), the *admin token* (lets an admin register agents), and the *access token* (lets the agent use billing data). They are never interchangeable.
 - **Scopes decide actions:** read, write and delete are checked separately on every request.

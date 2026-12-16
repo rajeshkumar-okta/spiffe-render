@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """SVID Broker: an HTTPS endpoint that mints JWT-SVIDs and registers SPIFFE IDs (dev/demo).
 
-Runs on the SPIRE *server* host (it needs the server admin socket). Every caller must
-present an Okta access token; the broker introspects it and checks what that caller may do.
+Runs on the SPIRE *server* host (it needs the server admin socket).
 
   POST /svid      {"agent": "billing", "audience": "https://...", "issuer": "<optional, checked>"} -> {"svid": "<jwt>", ...}
-                  caller must be in the Okta group the agent was registered with (or in ADMIN_GROUP)
-  POST /register  {"agent": "billing", "group": "spiffe-agent-billing"}  (admin group only)
+                  Authorization: Bearer <static API key> (env SVID_API_KEY; comma-separate several keys to rotate).
+                  Any key holder may get SVIDs for any registered agent. Unset key -> /svid is disabled (503).
+  POST /register  {"agent": "billing", "group": "spiffe-agent-billing"}  (Okta access token, admin group only)
                   -> spiffe://<td>/agent/billing ; the group is stored as selector broker:group:<group>
-  GET  /entries                                                       (admin group only)
+  GET  /entries                                                       (Okta access token, admin group only)
   GET  /health
   GET  /jwks.json   public JWT-SVID signing keys (no auth) - point Okta's agent JWKS URL here
 
 Standard library only. On Render, HTTPS is terminated by Render in front of $PORT.
 """
-import base64, json, os, re, subprocess, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, re, subprocess, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # ================================= CONFIG ===================================================
@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 def _clean_env():
     for k in ("BROKER_PORT", "SPIRE_SERVER_BIN", "SPIRE_SERVER_SOCKET", "TRUST_DOMAIN", "PARENT_ID", "SVID_TTL",
               "OKTA_DOMAIN", "OKTA_BASE", "BROKER_AS_ID", "INTROSPECT_CLIENT_ID", "INTROSPECT_CLIENT_SECRET",
-              "ADMIN_GROUP", "REQUIRED_SCOPE", "CUSTOM_AS_ID", "AUDIT_LOG"):
+              "ADMIN_GROUP", "REQUIRED_SCOPE", "CUSTOM_AS_ID", "AUDIT_LOG", "SVID_API_KEY"):
         if k in os.environ:
             os.environ[k] = re.sub(r"[ \t]+#.*$", "", os.environ[k]).strip()
 _clean_env()
@@ -43,6 +43,7 @@ ADMIN_GROUP     = os.environ.get("ADMIN_GROUP", "spiffe-admins")
 REQUIRED_SCOPE  = os.environ.get("REQUIRED_SCOPE", "svid:request")
 ALLOWED_AUDS    = {f"https://{OKTA_DOMAIN}", f"https://{OKTA_DOMAIN}/oauth2/{os.environ.get('CUSTOM_AS_ID', '')}"}
 AUDIT_LOG       = os.environ.get("AUDIT_LOG", "/var/lib/spire/logs/audit.log")
+SVID_API_KEYS   = [k.strip() for k in os.environ.get("SVID_API_KEY", "").split(",") if k.strip()]  # static keys for POST /svid
 # ============================================================================================
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
@@ -125,6 +126,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": f"token inactive or missing scope {REQUIRED_SCOPE}"}); return None
         return c
 
+    def _api_key(self):
+        """POST /svid auth: static API key in 'Authorization: Bearer <key>'. Returns a caller label or None."""
+        if not SVID_API_KEYS:
+            self._send(503, {"error": "SVID_API_KEY is not configured on the broker"}); return None
+        h = self.headers.get("Authorization", "")
+        key = h[7:].strip() if h.startswith("Bearer ") else ""
+        if key and any(hmac.compare_digest(key.encode(), k.encode()) for k in SVID_API_KEYS):
+            return {"sub": "api-key:" + hashlib.sha256(key.encode()).hexdigest()[:8], "api_key": True}
+        self._send(401, {"error": "missing or invalid API key"}); return None
+
     def _body(self):
         n = int(self.headers.get("Content-Length", "0") or 0)
         return json.loads(self.rfile.read(n) or b"{}") if n < 65536 else {}
@@ -144,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        c = self._auth()
+        c = self._api_key() if self.path == "/svid" else self._auth()
         if not c:
             return
         try:
@@ -169,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
         if not entry_exists(sid):
             return self._send(404, {"error": f"{sid} is not registered; ask an admin to POST /register"})
         group = entry_group(sid)
-        if not is_admin(c) and (not group or group not in (c.get("groups") or [])):
+        if not c.get("api_key") and not is_admin(c) and (not group or group not in (c.get("groups") or [])):
             audit(caller=c.get("sub"), action="mint-denied", spiffe_id=sid, group=group)
             return self._send(403, {"error": f"you are not in group {group!r} allowed for {sid}"})
         out = spire("jwt", "mint", "-spiffeID", sid, "-audience", aud, "-ttl", SVID_TTL)

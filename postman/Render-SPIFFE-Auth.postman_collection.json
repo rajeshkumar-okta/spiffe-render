@@ -2,7 +2,7 @@
   "info": {
     "name": "Render AI Agent SPIFFE Auth (oktaforai)",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Tenant oktaforai.oktapreview.com + broker https://svid-broker-render.onrender.com. The agent's SPIFFE ID is spiffe://render.erkumar.us/agent/{{brokerAgent}}; your broker token must be from someone in the agent's Okta group (e.g. spiffe-render-agent-billing). Fill brokerToken, agenticAppId, authorizationServerId and auth_code (README Part 6)."
+    "description": "Tenant oktaforai.oktapreview.com + broker https://svid-broker-render.onrender.com. The agent's SPIFFE ID is spiffe://render.erkumar.us/agent/{{brokerAgent}}. SVIDs are requested with the static broker API key (brokerApiKey). Fill brokerApiKey (Current value only), agenticAppId, authorizationServerId and auth_code (README Part 6)."
   },
   "variable": [
     {
@@ -22,12 +22,14 @@
       "value": "https://svid-broker-render.onrender.com"
     },
     {
-      "key": "brokerAgent",
-      "value": "billing"
+      "key": "brokerApiKey",
+      "value": "",
+      "type": "secret",
+      "description": "Static API key for POST /svid (Render env SVID_API_KEY). Put it in Current value only; never share or export it."
     },
     {
-      "key": "brokerToken",
-      "value": ""
+      "key": "brokerAgent",
+      "value": "billing"
     },
     {
       "key": "id_token",
@@ -97,7 +99,7 @@
         "header": [
           {
             "key": "Authorization",
-            "value": "Bearer {{brokerToken}}"
+            "value": "Bearer {{brokerApiKey}}"
           },
           {
             "key": "Content-Type",
@@ -180,7 +182,7 @@
               "const aud = pm.collectionVariables.get('orgUrl');",
               "pm.sendRequest({",
               "  url: pm.collectionVariables.get('brokerUrl') + '/svid', method: 'POST',",
-              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerToken'), 'Content-Type': 'application/json'},",
+              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerApiKey'), 'Content-Type': 'application/json'},",
               "  body: {mode: 'raw', raw: JSON.stringify({agent: pm.collectionVariables.get('brokerAgent'), audience: aud})}",
               "}, (err, res) => {",
               "  if (err || res.code !== 200) { throw new Error('broker: ' + (err || res.text())); }",
@@ -268,7 +270,7 @@
               "const aud = pm.collectionVariables.get('orgUrl');",
               "pm.sendRequest({",
               "  url: pm.collectionVariables.get('brokerUrl') + '/svid', method: 'POST',",
-              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerToken'), 'Content-Type': 'application/json'},",
+              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerApiKey'), 'Content-Type': 'application/json'},",
               "  body: {mode: 'raw', raw: JSON.stringify({agent: pm.collectionVariables.get('brokerAgent'), audience: aud})}",
               "}, (err, res) => {",
               "  if (err || res.code !== 200) { throw new Error('broker: ' + (err || res.text())); }",
@@ -335,7 +337,7 @@
               "const aud = pm.collectionVariables.get('orgUrl') + '/oauth2/' + pm.collectionVariables.get('authorizationServerId');",
               "pm.sendRequest({",
               "  url: pm.collectionVariables.get('brokerUrl') + '/svid', method: 'POST',",
-              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerToken'), 'Content-Type': 'application/json'},",
+              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerApiKey'), 'Content-Type': 'application/json'},",
               "  body: {mode: 'raw', raw: JSON.stringify({agent: pm.collectionVariables.get('brokerAgent'), audience: aud})}",
               "}, (err, res) => {",
               "  if (err || res.code !== 200) { throw new Error('broker: ' + (err || res.text())); }",
