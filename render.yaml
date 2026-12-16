@@ -1,0 +1,65 @@
+# Render Blueprint: Render dashboard -> New -> Blueprint -> pick this repo.
+# This folder must be the ROOT of the Git repo (README Part 3).
+# Values marked sync:false (not allowed inside env groups) are asked for when the Blueprint is created (README Step 4.2).
+services:
+  - type: web
+    name: svid-broker-render
+    runtime: docker
+    plan: starter                 # persistent disks need a paid plan
+    region: oregon
+    dockerfilePath: ./broker/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    numInstances: 1               # required with a disk
+    disk:
+      name: spire-data
+      mountPath: /var/lib/spire   # SPIRE keys + datastore + broker audit log
+      sizeGB: 1
+    envVars:
+      - fromGroup: spiffe-render
+      - key: CUSTOM_AS_ID         # render-mcp-resource auth server ID = aus17dostidprAfbd1d8
+        sync: false
+      - key: BROKER_AS_ID         # render-svid-broker auth server ID = aus17dos427YxnQ5L1d8
+        sync: false
+      - key: INTROSPECT_CLIENT_ID # render-svid-broker-introspect Client ID = 0oa17dov1qjlTbRTs1d8
+        sync: false
+      - key: INTROSPECT_CLIENT_SECRET
+        sync: false               # secret: never committed
+
+  - type: web
+    name: mcp-resource-render
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./resource/Dockerfile
+    dockerContext: ./resource
+    healthCheckPath: /health
+    numInstances: 1
+    disk:
+      name: mcp-data
+      mountPath: /data            # billing.sqlite3 + audit.log
+      sizeGB: 1
+    envVars:
+      - fromGroup: spiffe-render
+      - key: CUSTOM_AS_ID         # same: aus17dostidprAfbd1d8
+        sync: false
+      - key: RESOURCE_DB
+        value: /data/billing.sqlite3
+      - key: RESOURCE_AUDIT_LOG
+        value: /data/audit.log
+
+envVarGroups:
+  - name: spiffe-render
+    envVars:
+      - key: TRUST_DOMAIN
+        value: render.erkumar.us   # badge "company name"; not a DNS record
+      - key: OKTA_DOMAIN
+        value: oktaforai.oktapreview.com
+      - key: ADMIN_GROUP
+        value: spiffe-render-admins
+      - key: REQUIRED_SCOPE
+        value: svid:request
+      - key: SVID_TTL
+        value: 300s
+      - key: RESOURCE_AUDIENCE
+        value: api://render-mcp-resource

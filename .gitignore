@@ -1,0 +1,5 @@
+.env
+env.txt
+__pycache__/
+.DS_Store
+docs/okta-api-calls.log

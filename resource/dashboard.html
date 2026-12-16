@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Billing — live demo</title>
+<style>
+ :root{--bg:#f7f7f8;--card:#fff;--ink:#1d1d1f;--muted:#6b6b70;--line:#e5e5ea;--ok:#1a7f37;--warn:#b35900;--bad:#c62828;--acc:#3b5bdb}
+ @media (prefers-color-scheme:dark){:root{--bg:#141416;--card:#1d1d20;--ink:#f2f2f4;--muted:#9a9aa1;--line:#2c2c31}}
+ *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--ink)}
+ header{padding:20px 28px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+ h1{font-size:20px;margin:0}.pill{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+ .live{color:var(--ok);border-color:var(--ok)}main{padding:24px 28px;display:grid;gap:20px;grid-template-columns:2fr 1fr}
+ @media (max-width:900px){main{grid-template-columns:1fr}}
+ .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+ textarea{width:100%;height:70px;font:12px monospace;border:1px solid var(--line);border-radius:8px;padding:8px;background:transparent;color:var(--ink)}
+ button{font:inherit;padding:7px 14px;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
+ button.ghost{background:transparent;color:var(--acc)}table{width:100%;border-collapse:collapse}
+ th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500;font-size:13px}
+ td.num{text-align:right;font-variant-numeric:tabular-nums}.st{font-size:12px;padding:2px 9px;border-radius:99px;border:1px solid}
+ .open{color:var(--acc)}.paid{color:var(--ok)}.overdue{color:var(--bad)}tr.flash{animation:f 2s ease-out}
+ @keyframes f{from{background:rgba(59,91,219,.18)}to{background:transparent}}
+ #log{font:12px monospace;max-height:420px;overflow:auto;margin:0;padding:0;list-style:none}#log li{padding:6px 0;border-bottom:1px solid var(--line)}
+ .muted{color:var(--muted)}.err{color:var(--bad)}.row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+</style></head><body>
+<header><h1>Billing — live demo</h1><span id="state" class="pill">not connected</span><span id="who" class="pill muted"></span></header>
+<main>
+ <section class="card">
+  <p class="muted" style="margin-top:0">Paste an Okta access token with <b>mcp:read</b> (from Postman request 03). The token stays in this browser tab only.</p>
+  <textarea id="tok" placeholder="eyJ..."></textarea>
+  <div class="row"><button onclick="connect()">Connect</button><button class="ghost" onclick="load()">Refresh</button></div>
+  <p id="msg" class="muted"></p>
+  <table><thead><tr><th>#</th><th>Customer</th><th class="num">Amount</th><th>Status</th><th>Updated</th></tr></thead><tbody id="rows"></tbody></table>
+ </section>
+ <section class="card"><h3 style="margin-top:0">Live activity</h3><ul id="log"><li class="muted">Changes made with mcp:write appear here instantly.</li></ul></section>
+</main>
+<script>
+let es, tok="";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function row(i,flash){return `<tr id="r${i.id}" class="${flash?"flash":""}"><td>${i.id}</td><td>${esc(i.customer)}</td>
+ <td class="num">${Number(i.amount).toLocaleString(undefined,{style:"currency",currency:i.currency||"USD"})}</td>
+ <td><span class="st ${esc(i.status)}">${esc(i.status)}</span></td><td class="muted">${esc(i.updated_at)}</td></tr>`}
+async function api(p){const r=await fetch(p,{headers:{Authorization:"Bearer "+tok}});const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.error);return j}
+async function load(){try{const j=await api("/invoices");$("rows").innerHTML=j.invoices.map(i=>row(i)).join("");$("msg").textContent=""}catch(e){$("msg").innerHTML=`<span class="err">${esc(e.message)}</span>`}}
+async function connect(){tok=$("tok").value.trim();if(!tok)return;
+ try{const w=await api("/whoami");$("who").textContent=`${w.sub||""} · ${w.scopes.join(" ")}`}catch(e){$("msg").innerHTML=`<span class="err">${esc(e.message)}</span>`;return}
+ await load(); if(es)es.close();
+ es=new EventSource("/events?access_token="+encodeURIComponent(tok));
+ es.onopen=()=>{$("state").textContent="live";$("state").className="pill live"};
+ es.onerror=()=>{$("state").textContent="disconnected (token expired?)";$("state").className="pill"};
+ es.onmessage=e=>{const m=JSON.parse(e.data),i=m.invoice,el=$("r"+i.id);
+  if(m.event==="deleted"){el&&el.remove()}else if(el){el.outerHTML=row(i,true)}else{$("rows").insertAdjacentHTML("beforeend",row(i,true))}
+  $("log").insertAdjacentHTML("afterbegin",`<li><b>${esc(m.event)}</b> #${i.id} ${esc(i.customer)} <span class="muted">by ${esc(m.by)} · ${esc(m.at)}</span></li>`)}}
+</script></body></html>

@@ -1,0 +1,548 @@
+{
+  "info": {
+    "name": "Render AI Agent SPIFFE Auth (oktaforai)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Tenant oktaforai.oktapreview.com + broker https://svid-broker-render.onrender.com. The agent's SPIFFE ID is spiffe://render.erkumar.us/agent/{{brokerAgent}}; your broker token must be from someone in the agent's Okta group (e.g. spiffe-render-agent-billing). Fill brokerToken, agenticAppId, authorizationServerId and auth_code (README Part 6)."
+  },
+  "variable": [
+    {
+      "key": "orgUrl",
+      "value": "https://oktaforai.oktapreview.com"
+    },
+    {
+      "key": "authorizationServerId",
+      "value": "aus17dostidprAfbd1d8"
+    },
+    {
+      "key": "agenticAppId",
+      "value": "CHANGE_ME (Render AI agent Client ID, wlp...)"
+    },
+    {
+      "key": "brokerUrl",
+      "value": "https://svid-broker-render.onrender.com"
+    },
+    {
+      "key": "brokerAgent",
+      "value": "billing"
+    },
+    {
+      "key": "brokerToken",
+      "value": ""
+    },
+    {
+      "key": "id_token",
+      "value": ""
+    },
+    {
+      "key": "spiffe_jwt",
+      "value": ""
+    },
+    {
+      "key": "spiffe_assertion",
+      "value": ""
+    },
+    {
+      "key": "id_jag",
+      "value": ""
+    },
+    {
+      "key": "access_token",
+      "value": ""
+    },
+    {
+      "key": "redirectUri",
+      "value": "https://oauth.pstmn.io/v1/callback"
+    },
+    {
+      "key": "auth_code",
+      "value": ""
+    },
+    {
+      "key": "resourceUrl",
+      "value": "https://mcp-resource-render.onrender.com"
+    },
+    {
+      "key": "invoiceId",
+      "value": "1"
+    },
+    {
+      "key": "scope",
+      "value": "mcp:read mcp:write mcp:delete"
+    }
+  ],
+  "item": [
+    {
+      "name": "00 Broker health + JWKS (no auth)",
+      "request": {
+        "method": "GET",
+        "url": "{{brokerUrl}}/jwks.json"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('JWKS has keys', () => pm.expect(pm.response.json().keys.length).to.be.above(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "01 Get SVID from broker (aud = org)",
+      "request": {
+        "method": "POST",
+        "url": "{{brokerUrl}}/svid",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{brokerToken}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"agent\":\"{{brokerAgent}}\",\"audience\":\"{{orgUrl}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const r=pm.response.json(); console.log(r.spiffe_id, r.audience, r.issuer);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "01a Sign-in URL (open in a BROWSER, don't Send)",
+      "request": {
+        "method": "GET",
+        "url": "{{orgUrl}}/oauth2/v1/authorize?client_id={{agenticAppId}}&response_type=code&scope=openid%20profile%20email&redirect_uri=https%3A%2F%2Foauth.pstmn.io%2Fv1%2Fcallback&state=abc123&nonce=xyz789",
+        "description": "Copy this URL into a private browser window (variables are resolved: hover them to see the values), sign in, then copy the code= value from the callback address into the auth_code variable and send 01b within 60 s."
+      }
+    },
+    {
+      "name": "01b Auth code -> id_token (user signs in to the agent)",
+      "request": {
+        "method": "POST",
+        "url": "{{orgUrl}}/oauth2/v1/token",
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "authorization_code",
+              "type": "text"
+            },
+            {
+              "key": "code",
+              "value": "{{auth_code}}",
+              "type": "text"
+            },
+            {
+              "key": "redirect_uri",
+              "value": "{{redirectUri}}",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{agenticAppId}}",
+              "type": "text"
+            },
+            {
+              "key": "client_assertion_type",
+              "value": "urn:ietf:params:oauth:client-assertion-type:jwt-spiffe",
+              "type": "text"
+            },
+            {
+              "key": "client_assertion",
+              "value": "{{spiffe_jwt}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Get a NEW SVID from the broker for this request (Okta rejects a reused SVID).",
+              "const aud = pm.collectionVariables.get('orgUrl');",
+              "pm.sendRequest({",
+              "  url: pm.collectionVariables.get('brokerUrl') + '/svid', method: 'POST',",
+              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerToken'), 'Content-Type': 'application/json'},",
+              "  body: {mode: 'raw', raw: JSON.stringify({agent: pm.collectionVariables.get('brokerAgent'), audience: aud})}",
+              "}, (err, res) => {",
+              "  if (err || res.code !== 200) { throw new Error('broker: ' + (err || res.text())); }",
+              "  pm.collectionVariables.set('spiffe_jwt', res.json().svid);",
+              "  console.log('SVID for', aud, res.json().spiffe_id);",
+              "});"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const r=pm.response.json(); console.log(r);",
+              "if (r.id_token) { pm.collectionVariables.set('id_token', r.id_token); console.log('id_token saved'); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Token Exchange -> ID-JAG (SPIFFE)",
+      "request": {
+        "method": "POST",
+        "url": "{{orgUrl}}/oauth2/v1/token",
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "urn:ietf:params:oauth:grant-type:token-exchange",
+              "type": "text"
+            },
+            {
+              "key": "requested_token_type",
+              "value": "urn:ietf:params:oauth:token-type:id-jag",
+              "type": "text"
+            },
+            {
+              "key": "subject_token",
+              "value": "{{id_token}}",
+              "type": "text"
+            },
+            {
+              "key": "subject_token_type",
+              "value": "urn:ietf:params:oauth:token-type:id_token",
+              "type": "text"
+            },
+            {
+              "key": "audience",
+              "value": "{{orgUrl}}/oauth2/{{authorizationServerId}}",
+              "type": "text"
+            },
+            {
+              "key": "scope",
+              "value": "{{scope}}",
+              "type": "text"
+            },
+            {
+              "key": "client_assertion_type",
+              "value": "urn:ietf:params:oauth:client-assertion-type:jwt-spiffe",
+              "type": "text"
+            },
+            {
+              "key": "client_assertion",
+              "value": "{{spiffe_jwt}}",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{agenticAppId}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Get a NEW SVID from the broker for this request (Okta rejects a reused SVID).",
+              "const aud = pm.collectionVariables.get('orgUrl');",
+              "pm.sendRequest({",
+              "  url: pm.collectionVariables.get('brokerUrl') + '/svid', method: 'POST',",
+              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerToken'), 'Content-Type': 'application/json'},",
+              "  body: {mode: 'raw', raw: JSON.stringify({agent: pm.collectionVariables.get('brokerAgent'), audience: aud})}",
+              "}, (err, res) => {",
+              "  if (err || res.code !== 200) { throw new Error('broker: ' + (err || res.text())); }",
+              "  pm.collectionVariables.set('spiffe_jwt', res.json().svid);",
+              "  console.log('SVID for', aud, res.json().spiffe_id);",
+              "});"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const r=pm.response.json(); console.log(r); pm.collectionVariables.set('id_jag', r.access_token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Custom AS jwt-bearer -> access token (SPIFFE)",
+      "request": {
+        "method": "POST",
+        "url": "{{orgUrl}}/oauth2/{{authorizationServerId}}/v1/token",
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+              "type": "text"
+            },
+            {
+              "key": "assertion",
+              "value": "{{id_jag}}",
+              "type": "text"
+            },
+            {
+              "key": "client_assertion_type",
+              "value": "urn:ietf:params:oauth:client-assertion-type:jwt-spiffe",
+              "type": "text"
+            },
+            {
+              "key": "client_assertion",
+              "value": "{{spiffe_assertion}}",
+              "type": "text"
+            },
+            {
+              "key": "client_id",
+              "value": "{{agenticAppId}}",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Get a NEW SVID from the broker for this request (Okta rejects a reused SVID).",
+              "const aud = pm.collectionVariables.get('orgUrl') + '/oauth2/' + pm.collectionVariables.get('authorizationServerId');",
+              "pm.sendRequest({",
+              "  url: pm.collectionVariables.get('brokerUrl') + '/svid', method: 'POST',",
+              "  header: {'Authorization': 'Bearer ' + pm.collectionVariables.get('brokerToken'), 'Content-Type': 'application/json'},",
+              "  body: {mode: 'raw', raw: JSON.stringify({agent: pm.collectionVariables.get('brokerAgent'), audience: aud})}",
+              "}, (err, res) => {",
+              "  if (err || res.code !== 200) { throw new Error('broker: ' + (err || res.text())); }",
+              "  pm.collectionVariables.set('spiffe_assertion', res.json().svid);",
+              "  console.log('SVID for', aud, res.json().spiffe_id);",
+              "});"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const r=pm.response.json(); console.log(r); pm.collectionVariables.set('access_token', r.access_token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Resource: who am I",
+      "request": {
+        "method": "GET",
+        "url": "{{resourceUrl}}/whoami",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "console.log(pm.response.json());"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Resource READ: list invoices (mcp:read)",
+      "request": {
+        "method": "GET",
+        "url": "{{resourceUrl}}/invoices",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "06 Resource WRITE: create invoice (mcp:write)",
+      "request": {
+        "method": "POST",
+        "url": "{{resourceUrl}}/invoices",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer\": \"Wayne Enterprises\",\n  \"amount\": 2500\n}"
+        },
+        "description": "With a token that has only mcp:read this returns 403 insufficient_scope: that is the demo moment."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code===201) pm.collectionVariables.set('invoiceId', pm.response.json().id);",
+              "pm.test('201 with mcp:write, 403 without', () => pm.expect([201,403]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Resource WRITE: pay invoice (mcp:write)",
+      "request": {
+        "method": "POST",
+        "url": "{{resourceUrl}}/invoices/{{invoiceId}}/pay",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      }
+    },
+    {
+      "name": "08 MCP: tools/list",
+      "request": {
+        "method": "POST",
+        "url": "{{resourceUrl}}/mcp",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/list\"\n}"
+        }
+      }
+    },
+    {
+      "name": "09 MCP: tools/call create_invoice (mcp:write)",
+      "request": {
+        "method": "POST",
+        "url": "{{resourceUrl}}/mcp",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 2,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"create_invoice\",\n    \"arguments\": {\n      \"customer\": \"Oscorp\",\n      \"amount\": 999\n    }\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "10 Resource DELETE: delete invoice (mcp:delete)",
+      "request": {
+        "method": "DELETE",
+        "url": "{{resourceUrl}}/invoices/{{invoiceId}}",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "Needs mcp:delete. A token with only mcp:read mcp:write gets 403 insufficient_scope."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 with mcp:delete, 403 without', () => pm.expect([200,403,404]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 MCP: tools/call delete_invoice (mcp:delete)",
+      "request": {
+        "method": "POST",
+        "url": "{{resourceUrl}}/mcp",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 3,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"delete_invoice\",\n    \"arguments\": {\n      \"id\": \"{{invoiceId}}\"\n    }\n  }\n}"
+        }
+      }
+    }
+  ]
+}
