@@ -57,7 +57,7 @@ On Render, the **SPIRE server and the broker run together in one container** (se
 | Login app Client ID / secret | `0oa17dov3zd9vCFaE1d8` / in `~/.okta/render-secrets.env` | Step 2.5 (created; secret goes only into Postman) |
 | Broker address | `https://svid-broker-render.onrender.com` | Step 4.3 (write the real one) |
 | Billing address | `https://mcp-resource-render.onrender.com` | Step 4.3 (write the real one) |
-| AI agent Client ID | ____________ (starts with `wlp`) | Step 5.2 |
+| AI agent Client ID | `wlp1792c49uvt003G1d8` (existing agent reused; see `docs/OKTA-SETUP-LOG.md` 3.7) | Step 5.2 |
 
 ❗ If a service name is already taken on Render, Render adds letters to the address (e.g. `svid-broker-render-ab12.onrender.com`). Use **your real address** everywhere this guide shows `svid-broker-render.onrender.com` or `mcp-resource-render.onrender.com`.
 

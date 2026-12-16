@@ -34,8 +34,8 @@ This is the record of every Okta component created for the Render deployment: wh
 | 4c | ↳ Rule | `Allow agent` | `0pr17dowkm5faGUV61d8` | ✅ |
 | 5 | App (API Services) | `render-svid-broker-introspect` | `0oa17dov1qjlTbRTs1d8` (= Client ID) | ✅ created |
 | 6 | App (OIDC Web) | `render-svid-broker-login` | `0oa17dov3zd9vCFaE1d8` (= Client ID) | ✅ created |
-| 7 | SPIFFE trust domain | `render.erkumar.us` | — | ⏳ next (Render is live) |
-| 8 | AI agent + SPIFFE credential | `render-billing` | — | ⏳ next |
+| 7 | SPIFFE trust domain | `render.erkumar.us` → `https://svid-broker-render.onrender.com/jwks.json` | — | ✅ added by Rajesh in the Admin Console |
+| 8 | AI agent + SPIFFE credential | **existing** agent `O4AA-Authentication-Pattern-SPIFFE` reused (see 3.7) | `wlp1792c49uvt003G1d8` | ✅ configured by Rajesh in the Admin Console (⚠️ see 5 #6) |
 
 **Memberships and assignments**
 
@@ -222,30 +222,35 @@ PUT /api/v1/apps/0oa17dov3zd9vCFaE1d8/groups/00g17dosijyqx64z21d8  {}  → 200  
 
 PKCE: Postman sends PKCE *and* the client secret (Basic auth). Okta Web apps accept this, so no extra setting should be needed (not yet tested; confirmed in README Step 6.1).
 
-### 3.6 SPIFFE trust domain `render.erkumar.us` ⏳
+### 3.6 SPIFFE trust domain `render.erkumar.us` ✅
 
-Not created yet. Okta checks the bundle URL, so it needs the broker to be **live** on Render first.
+Added by Rajesh in the Admin Console on 2026-12-16 (the trust-domain setting isn't available in the public Okta API; see 5 #7).
 
 | Field | Value |
 |---|---|
 | Trust domain | `render.erkumar.us` |
-| Bundle URL | `https://svid-broker-render.onrender.com/jwks.json` (use the real Render address) |
+| Bundle URL | `https://svid-broker-render.onrender.com/jwks.json` |
 
-Console: Security → Identity Providers → **SPIFFE providers** → **Add trust domain**. Will be logged here when done.
+Console: Security → Identity Providers → **SPIFFE providers**. The tenant's other trust domain (`bridge.oktaproserv.com`) is separate and wasn't changed.
 
-### 3.7 AI agent `render-billing` ⏳
+### 3.7 AI agent (existing `wlp1792c49uvt003G1d8` reused) ✅ ⚠️
 
-Not created yet (it depends on 3.6).
+Rajesh configured an **existing** agent in the Admin Console instead of registering a new `render-billing` agent:
 
-| Setting | Value |
-|---|---|
-| Name | `render-billing` |
-| Credential | SPIFFE (JWT-SVID), SPIFFE ID `spiffe://render.erkumar.us/agent/billing`, **Activated** |
-| Managed connection | `render-mcp-resource`, scopes `mcp:read mcp:write mcp:delete` |
-| Redirect URI | `https://oauth.pstmn.io/v1/callback` |
-| Assigned | `spiffe-render-agent-billing` (both test users) |
+| Setting | Before (read 2026-12-16 21:4x UTC) | After (Rajesh, 2026-12-16 ~21:55 UTC) |
+|---|---|---|
+| Agent | `O4AA-Authentication-Pattern-SPIFFE`, `wlp1792c49uvt003G1d8`, created 2026-12-14 | unchanged |
+| Sign-in app | `0oa1792c49x0cGsWt1d8` (`token_endpoint_auth_method: spiffe_jwt`) | unchanged |
+| SPIFFE ID (app `settings.oauthClient.spiffe_id`) | `spiffe://bridge.oktaproserv.com/svc/inventory` | **`spiffe://render.erkumar.us/agent/billing`** |
+| Connections | `mcn1792s0af2kwJSi1d8` → `O4AA-Inventory-MCP-Server` (`inventory:read/write`) | + **`mcn17dv4kug1LCaTz1d8` → `render-mcp-resource`** (`mcp:read mcp:write mcp:delete`, `INCLUDE_ONLY`) |
+| Redirect URIs | `http://localhost:8080/authorization-code/callback` | + **`https://oauth.pstmn.io/v1/callback`** |
+| Assignments | `FDE_TEAM`, `rajesh.kumar@okta.com` | + **`spiffe-render-agent-billing`** |
 
-Console: Directory → AI Agents → **Register agent**. Will be logged here when done (Client ID `wlp…` goes into Postman `agenticAppId`).
+What these settings do:
+- **Redirect URI**: where Okta sends the browser back with the sign-in code (Postman request 01a/01b). Console: agent → Sign-on/General → *Sign-in redirect URIs*.
+- **Assignment**: only assigned users can sign in to the agent (otherwise "User is not assigned to the client application"). Console: agent → **Assignments → Assign → Groups**.
+
+To use a dedicated agent instead (recommended, see 5 #6): register a new agent, give it SPIFFE ID `spiffe://render.erkumar.us/agent/billing`, add the `render-mcp-resource` connection, the redirect URI and the group assignment, then put its `wlp…` ID in Postman `agenticAppId`.
 
 ---
 
@@ -259,7 +264,23 @@ Console: Directory → AI Agents → **Register agent**. Will be logged here whe
 | Group memberships | `GET /api/v1/users/{id}/groups` | rajesh: both groups; oktaforai: `spiffe-render-agent-billing` ✅ |
 | Login app assignments | `GET /api/v1/apps/0oa17dov3zd9vCFaE1d8/groups` | both `spiffe-render-*` groups ✅ |
 
-**Not yet tested** (needs a browser sign-in and the live broker): getting a real broker token and checking it contains `"groups":["spiffe-render-admins", …]` (README Step 6.1).
+### 4.1 End-to-end test (2026-12-16 ~22:00 UTC) ✅
+
+Run with `curl` from the Mac. The user signed in twice in a browser (Rajesh); every Okta call used a **fresh** SVID from the Render broker.
+
+| # | Step | Result |
+|---|---|---|
+| A | Broker token: Authorization Code + PKCE on `render-svid-broker-login` → `/oauth2/aus17dos427YxnQ5L1d8/v1/token` | ✅ `iss …/aus17dos427YxnQ5L1d8`, `aud api://render-svid-broker`, `scp [openid, svid:request]`, `groups [spiffe-render-agent-billing, spiffe-render-admins]` |
+| B | `POST /register {"agent":"billing","group":"spiffe-render-agent-billing"}` | ✅ `registered`; SPIRE entry `770a1d8f-5f21-46fa-bef6-bea2a9f674a5`, selectors `broker:agent:billing`, `broker:group:spiffe-render-agent-billing`, JWT TTL 300 |
+| C | `POST /svid` (aud = org) | ✅ SVID for `spiffe://render.erkumar.us/agent/billing`, TTL 300 s |
+| C2 | `POST /svid` with a wrong audience | ✅ refused: `audience must be one of ['https://oktaforai.oktapreview.com', 'https://oktaforai.oktapreview.com/oauth2/aus17dostidprAfbd1d8']` |
+| 1 | Agent sign-in code + SVID (`client_assertion_type …jwt-spiffe`) → `/oauth2/v1/token` | ✅ `id_token`, `aud wlp1792c49uvt003G1d8`, user `rajesh.kumar@okta.com` |
+| 2 | Token exchange `id_token` + SVID → ID-JAG (`audience …/oauth2/aus17dostidprAfbd1d8`) | ✅ `issued_token_type …id-jag`, `scope mcp:read mcp:write mcp:delete` |
+| 3 | `jwt-bearer` ID-JAG + SVID (aud = resource AS) → `/oauth2/aus17dostidprAfbd1d8/v1/token` | ✅ access token, `aud api://render-mcp-resource`, `scp [mcp:read, mcp:write, mcp:delete]`, `act.sub wlp1792c49uvt003G1d8` (`sub_profile: ai_agent web_app`) |
+| 4 | Billing resource with that token: `/whoami`, list, create #6, pay #6, MCP `tools/list`, delete #6 | ✅ all 200; 5 sample invoices listed; MCP tools `list_invoices, get_invoice, create_invoice, pay_invoice, delete_invoice`; test invoice #6 created, paid and deleted (sample data back to original) |
+| 5 | `/invoices` without a token | ✅ `401` |
+
+The access token carries both identities: `sub` = the user, `act.sub` = the agent.
 
 ---
 
@@ -276,7 +297,11 @@ Console: Directory → AI Agents → **Register agent**. Will be logged here whe
 
 **Lesson:** when creating services by API, create/link the env group first (or redeploy once after linking). A Blueprint created in the dashboard avoids this because it creates everything together.
 
-Add new rows here for any issue during Okta round 2 or later.
+| 6 | Okta round 2, agent | The "new" agent ID given for Render (`wlp1792c49uvt003G1d8`) was the **existing** agent `O4AA-Authentication-Pattern-SPIFFE` (created 2026-12-14). Its SPIFFE ID had been changed from `spiffe://bridge.oktaproserv.com/svc/inventory` to `spiffe://render.erkumar.us/agent/billing` | An agent has exactly one SPIFFE ID, so the existing agent was repurposed rather than a new one registered | ⚠️ **Open.** Render works with it, but whatever used `spiffe://bridge.oktaproserv.com/svc/inventory` with this agent (likely the O4AA "Authentication Pattern SPIFFE" flow) now gets `invalid_client`. Fix: restore the old SPIFFE ID on this agent and register a dedicated new agent for Render (3.7), then update Postman `agenticAppId` |
+| 7 | Okta round 2, trust domain | No public API for SPIFFE trust domains: `GET /api/v1/trust-domains`, `/api/v1/spiffe*`, `/workload-principals/api/v1/trust-domains` etc. → `405`; `/api/v1/idps/spiffe` → `404` | The setting is only in the Admin Console | Added in the console (3.6). (The SPIFFE ID of an agent is visible via `GET /api/v1/apps/{signOnApp}` → `settings.oauthClient.spiffe_id`.) |
+| 8 | Test scripts | `jq: parse error: Unfinished string` when decoding the SVID | Script didn't add base64 padding when decoding the JWT; not a broker problem | Added padding in the decode helper |
+
+Add new rows here for any later issue.
 
 ---
 
