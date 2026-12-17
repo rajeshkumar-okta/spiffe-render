@@ -446,5 +446,16 @@ The SVID is minted the same way as before (same SPIRE call), so Okta accepts it 
 
 **Files:** `broker/svid_broker.py`, `README.md` (6.3 audience table, error tables), `render.yaml` (comment for `ALLOWED_AUDIENCES`).
 
-### 9.1 Verification
-_(filled in after deploy)_
+### 9.1 Verification (deploy `dep-dchh01jtqb8s73fi4dp0`, commit `b905414`, live)
+
+| # | Request body (with valid API key) | Result |
+|---|---|---|
+| 1 | `audience: https://oktaforai.oktapreview.com` | ✅ `200`, SVID `aud` = that URL |
+| 2 | `audience: https://oktaforai.oktapreview.com/oauth2/aus17dostidprAfbd1d8` | ✅ `200`, SVID `aud` = that URL |
+| 3 | `audience: https://oktaforai.oktapreview.com/oauth2/aus12o4g4h4MqxvmT1d8` (a different AS, previously refused) | ✅ `200`, SVID `aud` = that URL |
+| 4 | no `audience` | ✅ `400 audience is required: …` |
+| 5 | `audience: api://render-mcp-resource` | ✅ `400 audience must be an https URL` |
+| 6 | `audience: http://x.com` | ✅ `400 audience must be an https URL` |
+| 7 | unregistered agent | ✅ `404 … is not registered` |
+
+The client app that got the error should now work, provided its `audience` equals the issuer of the Okta server it sends the SVID to (otherwise Okta, not the broker, will refuse it with `invalid_client`).
