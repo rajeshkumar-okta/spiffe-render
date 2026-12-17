@@ -477,13 +477,14 @@ Two **Starter** web services plus two 1 GB disks: about **$7 per service per mon
 | `postman/Render-SPIFFE-Auth.postman_collection.json` | Postman collection for the full chain and the resource (requests 00–11) |
 | `docs/OKTA-SETUP-LOG.md` | Detailed log of every Okta component created (API calls, IDs, console paths, troubleshooting) |
 | `docs/okta-api-calls.log` | Raw API call log (secrets redacted) |
+| `docs/architecture.d2` | The architecture diagram (10.1) in D2 format |
 | `.gitignore` | Keeps `.env` and `env.txt` out of git |
 
 ---
 
 ## Part 10: Architecture and sequence diagrams
 
-The diagrams are in Mermaid. They display as pictures on GitHub and in VS Code's Markdown preview (`Cmd + Shift + V`).
+The diagrams are in **Mermaid**. They display as pictures on GitHub, at https://mermaid.live, and in VS Code's Markdown preview (`Cmd + Shift + V`, with the *Markdown Preview Mermaid Support* extension). Don't open them in a **D2** viewer: it reports `unexpected text after map key`. A D2 version of 10.1 is in [`docs/architecture.d2`](docs/architecture.d2) (paste into https://play.d2lang.com).
 
 ### 10.1 Architecture: what runs where
 
@@ -496,7 +497,7 @@ flowchart LR
 
     subgraph RENDER["Render (HTTPS on onrender.com)"]
         subgraph S1["Service svid-broker-render (one container)"]
-            BRK["svid-broker :$PORT"]
+            BRK["svid-broker :$PORT<br/>(POST /svid needs broker API key)"]
             SS["spire-server (127.0.0.1 only)<br/>trust domain render.erkumar.us"]
         end
         KEYS[("Disk spire-data<br/>SPIRE keys + entries + audit.log")]
@@ -511,7 +512,7 @@ flowchart LR
         BAS["render-svid-broker auth server<br/>(scope svid:request, groups)"]
         CAS["render-mcp-resource auth server<br/>(mcp:read, mcp:write, mcp:delete)"]
         SP["SPIFFE provider<br/>trust domain render.erkumar.us"]
-        AG["AI agent render-billing<br/>spiffe://render.erkumar.us/agent/billing"]
+        AG["AI agent wlp1792c49uvt003G1d8<br/>spiffe://render.erkumar.us/agent/billing"]
     end
 
     PM -- "https://svid-broker-render.onrender.com" --> BRK

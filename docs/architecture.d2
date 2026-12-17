@@ -1,0 +1,40 @@
+# Architecture (same as README 10.1, in D2). Render with: d2 docs/architecture.d2 docs/architecture.svg
+# or paste into https://play.d2lang.com
+direction: right
+
+client: "Developer laptop / AI agent" {
+  pm: "Postman or agent code"
+  br: "Browser: live dashboard"
+}
+
+render: "Render (HTTPS on onrender.com)" {
+  s1: "Service svid-broker-render (one container)" {
+    brk: "svid-broker :$PORT\n(POST /svid needs broker API key)"
+    ss: "spire-server (127.0.0.1 only)\ntrust domain render.erkumar.us"
+  }
+  keys: "Disk spire-data\nSPIRE keys + entries + audit.log" {shape: cylinder}
+  s2: "Service mcp-resource-render" {
+    rs: "mcp-resource :$PORT\nREST + MCP + live events"
+  }
+  db: "Disk mcp-data\nbilling.sqlite3 + audit.log" {shape: cylinder}
+}
+
+okta: "Okta oktaforai.oktapreview.com" {
+  org: "Org auth server\n(token exchange to ID-JAG)"
+  bas: "render-svid-broker auth server\n(scope svid:request, groups)"
+  cas: "render-mcp-resource auth server\n(mcp:read, mcp:write, mcp:delete)"
+  sp: "SPIFFE provider\ntrust domain render.erkumar.us"
+  ag: "AI agent wlp1792c49uvt003G1d8\nspiffe://render.erkumar.us/agent/billing"
+}
+
+client.pm -> render.s1.brk: "https://svid-broker-render.onrender.com"
+client.pm -> render.s2.rs: "https://mcp-resource-render.onrender.com"
+client.br -> render.s2.rs: "https://mcp-resource-render.onrender.com"
+render.s1.brk -> render.s1.ss: "admin socket (same container)"
+render.s1.ss -- render.keys
+render.s2.rs -- render.db
+render.s1.brk -> okta.bas: "introspect admin token (/register, /entries)"
+render.s2.rs -> okta.cas: "fetch signing keys"
+okta.sp -> render.s1.brk: "bundle URL: /jwks.json"
+client.pm -> okta: "sign in, token exchange, jwt-bearer"
+okta.ag -> okta.sp: {style.stroke-dash: 3}
